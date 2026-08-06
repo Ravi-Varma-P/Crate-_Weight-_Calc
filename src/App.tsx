@@ -34,7 +34,7 @@ interface CalculationRow {
   original: number;
   adjustment: string;
   final: number;
-  price: number;
+  price: number | null;
   index: number;
 }
 
@@ -55,7 +55,7 @@ export default function App() {
   // --- State ---
   const [inputText, setInputText] = useState('');
   const [defaultAdjustment, setDefaultAdjustment] = useState<string>('-');
-  const [multiplier, setMultiplier] = useState<string>('1');
+  const [multiplier, setMultiplier] = useState<string>('');
   const [rows, setRows] = useState<CalculationRow[]>([]);
   const [isDarkMode, setIsDarkMode] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -160,7 +160,8 @@ export default function App() {
     let hasValid = false;
 
     const baseAdj = parseFloat(defaultAdjustment) || 0;
-    const baseMult = parseFloat(multiplier) || 1;
+    const hasMult = multiplier.trim() !== '' && !isNaN(parseFloat(multiplier));
+    const baseMult = hasMult ? parseFloat(multiplier) : null;
 
     lines.forEach((line, idx) => {
       const val = parseFloat(line.trim());
@@ -168,10 +169,10 @@ export default function App() {
       hasValid = true;
 
       const final = val + baseAdj;
-      const price = final * baseMult;
+      const price = baseMult !== null ? final * baseMult : null;
 
       newRows.push({
-        id: Math.random().toString(36).substr(2, 9),
+        id: Math.random().toString(36).substring(2, 9),
         original: val,
         adjustment: defaultAdjustment || '0',
         final,
@@ -192,7 +193,8 @@ export default function App() {
   // --- Individual Row Adjustment ---
   const handleRowAdjustmentChange = (id: string, newValue: string) => {
     const parsedAdj = parseFloat(newValue) || 0;
-    const baseMult = parseFloat(multiplier) || 1;
+    const hasMult = multiplier.trim() !== '' && !isNaN(parseFloat(multiplier));
+    const baseMult = hasMult ? parseFloat(multiplier) : null;
 
     setRows(prev => prev.map(row => {
       if (row.id === id) {
@@ -201,7 +203,7 @@ export default function App() {
           ...row,
           adjustment: newValue,
           final,
-          price: final * baseMult
+          price: baseMult !== null ? final * baseMult : null
         };
       }
       return row;
@@ -210,10 +212,11 @@ export default function App() {
 
   // --- Multiplier Update Propagation ---
   useEffect(() => {
-    const baseMult = parseFloat(multiplier) || 1;
+    const hasMult = multiplier.trim() !== '' && !isNaN(parseFloat(multiplier));
+    const baseMult = hasMult ? parseFloat(multiplier) : null;
     setRows(prev => prev.map(row => ({
       ...row,
-      price: row.final * baseMult
+      price: baseMult !== null ? row.final * baseMult : null
     })));
   }, [multiplier]);
 
@@ -235,7 +238,7 @@ export default function App() {
   const executeNewSession = () => {
     setInputText('');
     setDefaultAdjustment('-');
-    setMultiplier('1');
+    setMultiplier('');
     setRows([]);
     setErrorMsg(null);
     setShowNewConfirmModal(false);
@@ -302,7 +305,8 @@ export default function App() {
       const lines = session.inputText.trim().split('\n');
       const newRows: CalculationRow[] = [];
       const baseAdj = parseFloat(session.defaultAdjustment) || 0;
-      const baseMult = parseFloat(session.multiplier) || 1;
+      const hasMult = session.multiplier && session.multiplier.trim() !== '' && !isNaN(parseFloat(session.multiplier));
+      const baseMult = hasMult ? parseFloat(session.multiplier) : null;
 
       lines.forEach((line, idx) => {
         const val = parseFloat(line.trim());
@@ -313,7 +317,7 @@ export default function App() {
           original: val,
           adjustment: session.defaultAdjustment || '0',
           final,
-          price: final * baseMult,
+          price: baseMult !== null ? final * baseMult : null,
           index: idx + 1
         });
       });
@@ -343,18 +347,19 @@ export default function App() {
       original: acc.original + row.original,
       adjustment: acc.adjustment + (parseFloat(row.adjustment) || 0),
       final: acc.final + row.final,
-      price: acc.price + row.price
-    }), { original: 0, adjustment: 0, final: 0, price: 0 });
+      price: acc.price + (row.price ?? 0),
+      hasPrice: acc.hasPrice || row.price !== null
+    }), { original: 0, adjustment: 0, final: 0, price: 0, hasPrice: false });
   }, [rows]);
 
   // --- Export Logic ---
   const exportToCSV = () => {
     if (rows.length === 0) return;
-    const headers = ['#', 'Weight', 'Adjustment', 'Final', 'Price'];
+    const headers = ['#', 'Weight', 'Crate Weight', 'Final Weight', 'Price'];
     const csvContent = [
       headers.join(','),
-      ...rows.map(r => [r.index, r.original, r.adjustment || '0', r.final, r.price].join(',')),
-      ['Total', totals.original.toFixed(2), totals.adjustment.toFixed(2), totals.final.toFixed(2), totals.price.toFixed(2)].join(',')
+      ...rows.map(r => [r.index, r.original, r.adjustment || '0', r.final, r.price !== null ? r.price.toFixed(2) : '-'].join(',')),
+      ['Total', totals.original.toFixed(2), totals.adjustment.toFixed(2), totals.final.toFixed(2), totals.hasPrice ? totals.price.toFixed(2) : '-'].join(',')
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -366,95 +371,248 @@ export default function App() {
     setShowExportMenu(false);
   };
 
-  const exportToPDF = () => {
-    if (rows.length === 0) return;
+  const getCurrentRows = (): CalculationRow[] => {
+    if (rows.length > 0) return rows;
+    if (!inputText.trim()) return [];
+
+    const lines = inputText.trim().split('\n');
+    const newRows: CalculationRow[] = [];
+    const baseAdj = parseFloat(defaultAdjustment) || 0;
+    const hasMult = multiplier.trim() !== '' && !isNaN(parseFloat(multiplier));
+    const baseMult = hasMult ? parseFloat(multiplier) : null;
+
+    lines.forEach((line, idx) => {
+      const val = parseFloat(line.trim());
+      if (isNaN(val)) return;
+
+      const final = val + baseAdj;
+      const price = baseMult !== null ? final * baseMult : null;
+
+      newRows.push({
+        id: Math.random().toString(36).substring(2, 9),
+        original: val,
+        adjustment: defaultAdjustment || '0',
+        final,
+        price,
+        index: idx + 1
+      });
+    });
+    return newRows;
+  };
+
+  const buildStyledPDFDoc = (
+    reportTitle: string,
+    subtitleText: string,
+    targetRows: CalculationRow[]
+  ) => {
     const doc = new jsPDF();
-    const dateStr = new Date().toLocaleDateString();
+    const pageWidth = doc.internal.pageSize.width;
+    const pageHeight = doc.internal.pageSize.height;
 
-    // Custom PDF Header Styling
-    doc.setFillColor(79, 70, 229); // Indigo theme color
-    doc.rect(0, 0, 220, 28, 'F');
+    // Totals calculations
+    const origSum = targetRows.reduce((sum, r) => sum + r.original, 0);
+    const adjSum = targetRows.reduce((sum, r) => sum + (parseFloat(r.adjustment) || 0), 0);
+    const finalSum = targetRows.reduce((sum, r) => sum + r.final, 0);
+    const priceSum = targetRows.reduce((sum, r) => sum + (r.price ?? 0), 0);
+    const hasPrice = targetRows.some(r => r.price !== null);
+
+    // --- Header Banner (Indigo / Slate Dark Theme) ---
+    doc.setFillColor(15, 23, 42); // Slate-900 `#0F172A`
+    doc.rect(0, 0, pageWidth, 38, 'F');
+
+    // Accent line at top of banner
+    doc.setFillColor(99, 102, 241); // Indigo-500 `#6366F1`
+    doc.rect(0, 0, pageWidth, 3, 'F');
+
+    // App Badge / Icon box
+    doc.setFillColor(79, 70, 229); // Indigo-600 `#4F46E5`
+    doc.roundedRect(14, 9, 22, 22, 3, 3, 'F');
     doc.setTextColor(255, 255, 255);
-    doc.setFontSize(18);
-    doc.text('Weight Calculation Report', 14, 18);
-    doc.setFontSize(9);
-    doc.text(`Generated on: ${dateStr}`, 14, 24);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.text('CW', 25, 23, { align: 'center' });
 
-    const body = [
-      ...rows.map(r => [
-        r.index,
-        r.original.toFixed(2),
-        (parseFloat(r.adjustment) || 0).toFixed(2),
-        r.final.toFixed(2),
-        r.price.toFixed(2)
-      ]),
-      [
-        'Total',
-        totals.original.toFixed(2),
-        totals.adjustment.toFixed(2),
-        totals.final.toFixed(2),
-        totals.price.toFixed(2)
-      ]
+    // Document Title
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(14);
+    doc.text(reportTitle.toUpperCase(), 42, 19);
+
+    // Subtitle / Date
+    doc.setTextColor(148, 163, 184); // Slate-400 `#94A3B8`
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.text(subtitleText, 42, 27);
+
+    // --- Summary Cards Section (KPI Boxes) ---
+    const startY = 44;
+    const cardGap = 4;
+    const cardWidth = (pageWidth - 28 - (cardGap * 3)) / 4;
+    const cardHeight = 22;
+
+    const cardsData = [
+      { label: 'ELEMENTS', val: `${targetRows.length}`, color: [79, 70, 229] },
+      { label: 'TOTAL ORIGINAL', val: `${origSum.toFixed(2)}`, color: [51, 65, 85] },
+      { label: 'TOTAL FINAL WEIGHT', val: `${finalSum.toFixed(2)}`, color: [67, 56, 202] },
+      { label: 'TOTAL PRICE', val: hasPrice ? `${priceSum.toFixed(2)}` : '-', color: hasPrice ? [5, 150, 105] : [100, 116, 139] },
+    ];
+
+    cardsData.forEach((card, idx) => {
+      const cardX = 14 + idx * (cardWidth + cardGap);
+      
+      // Card Box Background & Border
+      doc.setFillColor(248, 250, 252); // Slate-50 `#F8FAFC`
+      doc.setDrawColor(226, 232, 240); // Slate-200 `#E2E8F0`
+      doc.setLineWidth(0.4);
+      doc.roundedRect(cardX, startY, cardWidth, cardHeight, 2, 2, 'FD');
+
+      // Card Label
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.5);
+      doc.setTextColor(100, 116, 139); // Slate-500 `#64748B`
+      doc.text(card.label, cardX + 5, startY + 7);
+
+      // Card Value
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10.5);
+      doc.setTextColor(card.color[0], card.color[1], card.color[2]);
+      doc.text(card.val, cardX + 5, startY + 16);
+    });
+
+    // --- Data Table ---
+    const tableBody = targetRows.map(r => [
+      r.index.toString().padStart(2, '0'),
+      r.original.toFixed(2),
+      (parseFloat(r.adjustment) || 0).toFixed(2),
+      r.final.toFixed(2),
+      r.price !== null ? r.price.toFixed(2) : '-'
+    ]);
+
+    const tableTotalRow = [
+      'TOTAL',
+      origSum.toFixed(2),
+      adjSum.toFixed(2),
+      finalSum.toFixed(2),
+      hasPrice ? priceSum.toFixed(2) : '-'
     ];
 
     autoTable(doc, {
-      head: [['#', 'Weight', 'Adjustment', 'Final', 'Price']],
-      body,
-      startY: 35,
-      theme: 'grid',
-      headStyles: { fillColor: [79, 70, 229] },
-      styles: { halign: 'center' }
+      head: [['#', 'ORIGINAL', 'CRATE WEIGHT', 'FINAL WEIGHT', 'PRICE']],
+      body: [...tableBody, tableTotalRow],
+      startY: startY + cardHeight + 6,
+      theme: 'plain',
+      styles: {
+        font: 'courier',
+        fontSize: 9.5,
+        cellPadding: 4.5,
+        textColor: [30, 41, 59],
+        lineColor: [226, 232, 240],
+        lineWidth: 0.3
+      },
+      headStyles: {
+        font: 'helvetica',
+        fontStyle: 'bold',
+        fontSize: 8,
+        fillColor: [79, 70, 229], // Indigo-600
+        textColor: [255, 255, 255],
+        halign: 'center',
+        cellPadding: 5.5
+      },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 16, fontStyle: 'bold', textColor: [100, 116, 139] },
+        1: { halign: 'right', fontStyle: 'bold', textColor: [51, 65, 85] },
+        2: { halign: 'right', textColor: [71, 85, 105] },
+        3: { halign: 'right', fontStyle: 'bold', textColor: [67, 56, 202] },
+        4: { halign: 'right', fontStyle: 'bold', textColor: [5, 150, 105] }
+      },
+      alternateRowStyles: {
+        fillColor: [248, 250, 252]
+      },
+      didParseCell: (data) => {
+        // Highlight total row at bottom
+        if (data.row.index === tableBody.length) {
+          data.cell.styles.fillColor = [238, 242, 255]; // Indigo-50 `#EEF2FF`
+          data.cell.styles.fontStyle = 'bold';
+          data.cell.styles.fontSize = 10;
+          if (data.column.index === 0) {
+            data.cell.styles.textColor = [67, 56, 202];
+            data.cell.styles.font = 'helvetica';
+          } else if (data.column.index === 3) {
+            data.cell.styles.textColor = [67, 56, 202];
+          } else if (data.column.index === 4) {
+            data.cell.styles.textColor = [5, 150, 105];
+          }
+        }
+      },
+      didDrawPage: (data) => {
+        // Footer on every page
+        const str = `Page ${data.pageNumber} of ${doc.getNumberOfPages()}`;
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(148, 163, 184);
+        doc.text(str, pageWidth - 14, pageHeight - 10, { align: 'right' });
+        doc.text('Crate Weight Calc — Precision Analytics Module v2.0', 14, pageHeight - 10);
+      }
     });
 
+    return doc;
+  };
+
+  const generatePDFDoc = (targetRows: CalculationRow[]) => {
+    const dateStr = new Date().toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return buildStyledPDFDoc('Crate Weight Calculation Report', `Generated on: ${dateStr}`, targetRows);
+  };
+
+  const exportToPDF = () => {
+    const targetRows = getCurrentRows();
+    if (targetRows.length === 0) {
+      setErrorMsg('Please enter weight values first.');
+      return;
+    }
+    const doc = generatePDFDoc(targetRows);
     doc.save(`weights_${new Date().toISOString().slice(0, 10)}.pdf`);
     setShowExportMenu(false);
   };
 
-  // --- Share Handler ---
+  // --- Share Handler (Shares as PDF) ---
   const handleShare = async () => {
-    if (rows.length === 0 && !inputText.trim()) {
+    const targetRows = getCurrentRows();
+    if (targetRows.length === 0) {
       setErrorMsg('Nothing to share. Please enter weight values first.');
       return;
     }
 
-    const count = rows.length || inputText.trim().split('\n').filter(l => !isNaN(parseFloat(l.trim()))).length;
-    const totalW = rows.length > 0 ? totals.final : 0;
-    const totalP = rows.length > 0 ? totals.price : 0;
+    const doc = generatePDFDoc(targetRows);
+    const pdfBlob = doc.output('blob');
+    const filename = `weights_${new Date().toISOString().slice(0, 10)}.pdf`;
+    const pdfFile = new File([pdfBlob], filename, { type: 'application/pdf' });
 
-    const shareText = `Crate Weight Calc Report:\nElements: ${count}\nTotal Weight: ${totalW.toFixed(2)}\nTotal Price: ${totalP.toFixed(2)}`;
-
-    if (typeof navigator !== 'undefined' && navigator.share) {
+    if (typeof navigator !== 'undefined' && navigator.canShare && navigator.canShare({ files: [pdfFile] })) {
       try {
         await navigator.share({
-          title: 'Crate Weight Calc Data',
-          text: shareText,
-          url: window.location.href,
+          files: [pdfFile],
+          title: 'Crate Weight Calculation Report',
+          text: 'Here is the Crate Weight Calculation Report PDF.'
         });
-        showToast('Shared successfully!');
+        showToast('PDF shared successfully!');
+        return;
       } catch (err: any) {
-        if (err.name !== 'AbortError') {
-          copyShareToClipboard(shareText);
-        }
+        if (err.name === 'AbortError') return;
       }
-    } else {
-      copyShareToClipboard(shareText);
     }
-  };
 
-  const copyShareToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text).then(() => {
-      showToast('Calculation summary copied to clipboard!');
-    }).catch(() => {
-      setErrorMsg('Failed to copy share data.');
-    });
+    // Fallback if Web Share API with files is not supported
+    doc.save(filename);
+    showToast('PDF downloaded for sharing!');
   };
 
   // --- Individual Session Export Helpers ---
   const exportSessionToCSV = (session: CalculationSession) => {
     const lines = session.inputText.trim().split('\n');
     const baseAdj = parseFloat(session.defaultAdjustment) || 0;
-    const baseMult = parseFloat(session.multiplier) || 1;
-    const headers = ['#', 'Weight', 'Adjustment', 'Final', 'Price'];
+    const hasMult = session.multiplier && session.multiplier.trim() !== '' && !isNaN(parseFloat(session.multiplier));
+    const baseMult = hasMult ? parseFloat(session.multiplier) : null;
+    const headers = ['#', 'Weight', 'Crate Weight', 'Final Weight', 'Price'];
 
     let origSum = 0;
     let adjSum = 0;
@@ -466,18 +624,18 @@ export default function App() {
       const val = parseFloat(line.trim());
       if (isNaN(val)) return;
       const final = val + baseAdj;
-      const price = final * baseMult;
+      const price = baseMult !== null ? final * baseMult : null;
       origSum += val;
       adjSum += baseAdj;
       finalSum += final;
-      priceSum += price;
-      csvRows.push([(idx + 1).toString(), val.toString(), baseAdj.toString(), final.toString(), price.toString()]);
+      if (price !== null) priceSum += price;
+      csvRows.push([(idx + 1).toString(), val.toString(), baseAdj.toString(), final.toString(), price !== null ? price.toString() : '-']);
     });
 
     const csvContent = [
       headers.join(','),
       ...csvRows.map(r => r.join(',')),
-      ['Total', origSum.toFixed(2), adjSum.toFixed(2), finalSum.toFixed(2), priceSum.toFixed(2)].join(',')
+      ['Total', origSum.toFixed(2), adjSum.toFixed(2), finalSum.toFixed(2), hasMult ? priceSum.toFixed(2) : '-'].join(',')
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -490,60 +648,32 @@ export default function App() {
   };
 
   const exportSessionToPDF = (session: CalculationSession) => {
-    const doc = new jsPDF();
-    const dateStr = session.timestamp;
     const lines = session.inputText.trim().split('\n');
     const baseAdj = parseFloat(session.defaultAdjustment) || 0;
-    const baseMult = parseFloat(session.multiplier) || 1;
+    const hasMult = session.multiplier && session.multiplier.trim() !== '' && !isNaN(parseFloat(session.multiplier));
+    const baseMult = hasMult ? parseFloat(session.multiplier) : null;
 
-    doc.setFillColor(79, 70, 229);
-    doc.rect(0, 0, 220, 28, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(18);
-    doc.text(`Preset Report: ${session.title}`, 14, 18);
-    doc.setFontSize(9);
-    doc.text(`Saved on: ${dateStr}`, 14, 24);
-
-    let origSum = 0;
-    let adjSum = 0;
-    let finalSum = 0;
-    let priceSum = 0;
-
-    const pdfRows: string[][] = [];
+    const sessionRows: CalculationRow[] = [];
     lines.forEach((line, idx) => {
       const val = parseFloat(line.trim());
       if (isNaN(val)) return;
       const final = val + baseAdj;
-      const price = final * baseMult;
-      origSum += val;
-      adjSum += baseAdj;
-      finalSum += final;
-      priceSum += price;
-      pdfRows.push([
-        (idx + 1).toString(),
-        val.toFixed(2),
-        baseAdj.toFixed(2),
-        final.toFixed(2),
-        price.toFixed(2)
-      ]);
+      const price = baseMult !== null ? final * baseMult : null;
+      sessionRows.push({
+        id: Math.random().toString(36).substring(2, 9),
+        original: val,
+        adjustment: session.defaultAdjustment || '0',
+        final,
+        price,
+        index: idx + 1
+      });
     });
 
-    pdfRows.push([
-      'Total',
-      origSum.toFixed(2),
-      adjSum.toFixed(2),
-      finalSum.toFixed(2),
-      priceSum.toFixed(2)
-    ]);
-
-    autoTable(doc, {
-      head: [['#', 'Weight', 'Adjustment', 'Final', 'Price']],
-      body: pdfRows,
-      startY: 35,
-      theme: 'grid',
-      headStyles: { fillColor: [79, 70, 229] },
-      styles: { halign: 'center' }
-    });
+    const doc = buildStyledPDFDoc(
+      `PRESET REPORT: ${session.title}`,
+      `Saved on: ${session.timestamp}`,
+      sessionRows
+    );
 
     doc.save(`${session.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}_${new Date().toISOString().slice(0, 10)}.pdf`);
     showToast(`Exported "${session.title}" to PDF`);
@@ -684,13 +814,14 @@ export default function App() {
             <input
               type="text"
               value={multiplier}
+              placeholder="1"
               onChange={(e) => {
                 const val = e.target.value;
                 if (val === '' || val === '-' || /^-?\d*\.?\d*$/.test(val)) {
                   setMultiplier(val);
                 }
               }}
-              className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-1.5 font-mono text-xs sm:text-sm outline-none focus:ring-1 focus:ring-indigo-500/50 transition-all"
+              className="w-full bg-background border border-border rounded-lg px-2.5 py-1.5 sm:px-3 sm:py-1.5 font-mono text-xs sm:text-sm outline-none focus:ring-1 focus:ring-indigo-500/50 transition-all placeholder:opacity-30"
             />
           </section>
         </div>
@@ -758,8 +889,8 @@ export default function App() {
                     <tr>
                       <th className="w-[10%] px-1 sm:px-3 py-2.5 font-bold text-[10px] uppercase tracking-wider text-slate-700 dark:text-slate-300 text-center">#</th>
                       <th className="w-[22%] px-1 sm:px-3 py-2.5 font-bold text-[10px] uppercase tracking-wider text-slate-700 dark:text-slate-300 text-center">Original</th>
-                      <th className="w-[24%] px-1 sm:px-3 py-2.5 font-bold text-[10px] uppercase tracking-wider text-slate-700 dark:text-slate-300 text-center">Offset</th>
-                      <th className="w-[22%] px-1 sm:px-3 py-2.5 font-bold text-[10px] uppercase tracking-wider text-indigo-600 dark:text-indigo-400 text-center">Calculated</th>
+                      <th className="w-[24%] px-1 sm:px-3 py-2.5 font-bold text-[10px] uppercase tracking-wider text-slate-700 dark:text-slate-300 text-center">Crate Weight</th>
+                      <th className="w-[22%] px-1 sm:px-3 py-2.5 font-bold text-[10px] uppercase tracking-wider text-indigo-600 dark:text-indigo-400 text-center">Final Weight</th>
                       <th className="w-[22%] px-1 sm:px-3 py-2.5 font-bold text-[10px] uppercase tracking-wider text-slate-700 dark:text-slate-300 text-center">Price</th>
                     </tr>
                   </thead>
@@ -782,7 +913,9 @@ export default function App() {
                           />
                         </td>
                         <td className="px-1 sm:px-3 py-2 text-center font-mono font-bold text-xs text-indigo-600 dark:text-indigo-400">{row.final.toFixed(2)}</td>
-                        <td className="px-1 sm:px-3 py-2 text-center font-mono font-bold text-xs tracking-tighter text-emerald-600 dark:text-emerald-400">{row.price.toFixed(2)}</td>
+                        <td className="px-1 sm:px-3 py-2 text-center font-mono font-bold text-xs tracking-tighter text-emerald-600 dark:text-emerald-400">
+                          {row.price !== null ? row.price.toFixed(2) : '-'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -792,7 +925,9 @@ export default function App() {
                       <td className="px-1 sm:px-3 py-2.5 text-center font-mono text-xs font-bold text-slate-800 dark:text-indigo-100">{totals.original.toFixed(2)}</td>
                       <td className="px-1 sm:px-3 py-2.5 text-center font-mono text-xs font-bold text-slate-800 dark:text-indigo-100">{totals.adjustment.toFixed(2)}</td>
                       <td className="px-1 sm:px-3 py-2.5 text-center font-mono text-xs font-bold text-indigo-700 dark:text-indigo-200 underline decoration-indigo-500/50 underline-offset-4">{totals.final.toFixed(2)}</td>
-                      <td className="px-1 sm:px-3 py-2.5 text-center font-mono text-xs sm:text-sm md:text-base font-bold text-emerald-700 dark:text-emerald-400 tracking-tighter accent-glow">{totals.price.toFixed(2)}</td>
+                      <td className="px-1 sm:px-3 py-2.5 text-center font-mono text-xs sm:text-sm md:text-base font-bold text-emerald-700 dark:text-emerald-400 tracking-tighter accent-glow">
+                        {totals.hasPrice ? totals.price.toFixed(2) : '-'}
+                      </td>
                     </tr>
                   </tfoot>
                 </table>
